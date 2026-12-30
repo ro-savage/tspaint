@@ -36,8 +36,9 @@ function contentBounds(img) {
 }
 function beginTransform() {
   if (transformSession || !canEdit()) return
+  if (d.sel && active().text) return say('Deselect to transform the entire text layer.')
   const base = active().img,
-    bounds = d.sel || contentBounds(base)
+    bounds = d.sel || boundsOf(base)
   if (!bounds) {
     say('This layer is empty. Select a layer with artwork.')
     return
@@ -205,13 +206,23 @@ function queueTransform() {
 function finishTransform(apply) {
   const t = transformSession
   if (!t) return
+  clearSnaps()
   cancelAnimationFrame(t.frame)
   t.box.remove()
   el('props').inert = false
   transformSession = null
   if (apply && changedTransform(t)) {
     paintTransform(t)
-    active().img = t.output
+    if (active().text) {
+      const { initial: i, pose: p } = t
+      const matrix = new DOMMatrix()
+        .translate(p.x, p.y)
+        .rotate((p.angle * 180) / Math.PI)
+        .scale(p.w / i.w, p.h / i.h)
+        .translate(-i.x, -i.y)
+      active().text = transformText(active().text, matrix)
+      active().img = textImage(active().text, t.output)
+    } else active().img = t.output
     d.sel = null
     commit('Free Transform')
   } else {
@@ -238,6 +249,7 @@ function transformDown(e) {
     id: e.pointerId,
     action,
     start: { ...t.pose },
+    targets: snapping ? snapTargets() : null,
     x: e.clientX,
     y: e.clientY,
     cx,
@@ -264,8 +276,18 @@ function transformMove(e) {
     return
   }
   if (action === 'move') {
-    p.x = start.x + Math.round(dx)
-    p.y = start.y + Math.round(dy)
+    const c = Math.abs(Math.cos(start.angle)),
+      s = Math.abs(Math.sin(start.angle))
+    const w = start.w * c + start.h * s,
+      h = start.h * c + start.w * s
+    const [mx, my] = snapBox(
+      { x: start.x - w / 2, y: start.y - h / 2, w, h },
+      Math.round(dx),
+      Math.round(dy),
+      g.targets,
+    )
+    p.x = start.x + mx
+    p.y = start.y + my
   } else if (action === 'rotate') {
     const initial = Math.atan2(g.y - g.cy, g.x - g.cx)
     const current = Math.atan2(e.clientY - g.cy, e.clientX - g.cx)
@@ -278,8 +300,12 @@ function transformMove(e) {
     const [sx, sy] = handles[action]
     const c = Math.cos(start.angle),
       s = Math.sin(start.angle)
-    const w = start.w + sx * (c * dx + s * dy),
+    let w = start.w + sx * (c * dx + s * dy),
       h = start.h + sy * (-s * dx + c * dy)
+    if (!start.angle && g.targets) {
+      if (sx) w += sx * snapAxis('x', [start.x + (sx * start.w) / 2 + dx], g.targets)
+      if (sy) h += sy * snapAxis('y', [start.y + (sy * start.h) / 2 + dy], g.targets)
+    }
     if (sx && sy && !e.shiftKey) {
       const scale = Math.max(
         1 / start.w,
@@ -304,6 +330,7 @@ function transformUp(e) {
   if (t.gesture?.id !== e.pointerId) return
   transformMove(e)
   t.gesture = null
+  clearSnaps()
 }
 function transformKey(e) {
   if (e.key === 'Escape' || e.key === 'Enter') {

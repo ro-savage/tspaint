@@ -245,6 +245,56 @@ const { chromium } = require('playwright-core'),
     await draw(10, 10, 10, 10)
     await p.fill('#words', 'Hi')
     await submit()
+    assert.equal(await run('active().text.words'), 'Hi')
+    await click('editType2')
+    await p.fill('#words', 'MX')
+    await p.fill('#pointSize', '20')
+    await p.check('#italic')
+    await submit()
+    assert.equal(await run('active().text.words'), 'MX')
+    await click('Undo')
+    assert.equal(await run('active().text.words'), 'Hi')
+    await click('Redo')
+    await p.keyboard.press('Shift+t')
+    await p.fill('#Rotation', '15')
+    await click('Apply transform')
+    const matrix = await run('active().text.matrix')
+    assert.ok(matrix[1] > 0.2)
+    const paper = await p.locator('#paper').boundingBox()
+    const ruler = await p.locator('#leftRuler').boundingBox()
+    await p.mouse.move(ruler.x + 6, paper.y + 65)
+    await p.mouse.down()
+    await p.mouse.move(paper.x + 51, paper.y + 65, { steps: 5 })
+    await p.mouse.up()
+    assert.deepEqual(await run('d.guides'), [{ axis: 'x', value: 51 }])
+    await click('menuFile')
+    await download(() => click('Save project'), 'text.tspaint')
+    const prev = await run('docs.length')
+    await p.setInputFiles('#files', tmp + '/text.tspaint')
+    await p.waitForFunction((n) => docs.length > n, prev)
+    assert.equal(await run('active().text.italic'), true)
+    assert.deepEqual(await run('active().text.matrix'), matrix)
+    assert.equal(await run('d.guides[0].value'), 51)
+    await click('editType2')
+    assert.equal(await p.inputValue('#words'), 'MX')
+    await p.fill('#words', 'Abc')
+    await submit()
+    await click('RectangleHorizontal')
+    await p.selectOption('#Style', 'Fill')
+    await p.fill('#Roundness', '6')
+    await draw(12, 50, 48, 80)
+    assert.equal(await run('d.a'), 3)
+    assert.equal(await run('boundsOf(active().img).x+boundsOf(active().img).w'), 51)
+    await click('Move')
+    await click('layer0')
+    await draw(25, 65, 25, 65)
+    assert.equal(await run('d.a'), 3)
+    await draw(25, 65, 25, 48)
+    assert.equal(await run('boundsOf(active().img).y'), 33)
+    await click('menuView')
+    await click('Clear guides')
+    await click('Add layer')
+    const firstStep = await run('d.idx')
     for (let t of [
       'Brush',
       'Eraser',
@@ -253,6 +303,9 @@ const { chromium } = require('playwright-core'),
       'Square',
       'Circle',
       'Triangle',
+      'ArrowUp',
+      'Star',
+      'Hexagon',
       'Spline',
       'Blend',
       'PaintBucket',
@@ -264,6 +317,7 @@ const { chromium } = require('playwright-core'),
       await click(t)
       await draw(5, 5, 55, 65)
     }
+    assert.ok((await run('d.idx')) >= firstStep + 17)
     await run('command("Deselect")')
     for (let name of await run('[...effects,...adjustments]')) {
       await run('command(' + JSON.stringify(name) + ')')

@@ -936,3 +936,135 @@ kbd {
     inset: -9px;
   }
 }
+dialog:has(#cutPreview) {
+  width: min(540px, 95vw);
+}
+#cutPreview {
+  height: min(38vh, 320px);
+  border-radius: 5px;
+  overflow: hidden;
+}
+#cutPreview canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#cutOptions {
+  display: grid;
+  gap: 10px;
+}
+#cutOptions input[type='range'] {
+  flex: 1;
+}
+#cutOptions label {
+  gap: 12px;
+}
+.typeOptions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.typeOptions select {
+  flex: 1;
+}
+#textColor {
+  height: 30px;
+  width: 36px;
+  padding: 1px;
+}
+.layer .typeBadge {
+  color: var(--mint);
+  padding: 2px;
+}
+#bar .checks {
+  gap: 4px;
+  margin: 0 4px;
+}
+#bar .checks input {
+  accent-color: var(--mint);
+}
+#topRuler,
+#leftRuler {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: #21242a;
+  touch-action: none;
+}
+#topRuler {
+  width: 100%;
+  height: 19px;
+  cursor: row-resize;
+  border-bottom: 1px solid #141619;
+}
+#leftRuler {
+  width: 19px;
+  height: 100%;
+  cursor: col-resize;
+  border-right: 1px solid #141619;
+}
+#guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.guide {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  color: #39dafa;
+}
+.guide.x {
+  height: 100%;
+  width: 7px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  top: 0;
+}
+.guide.y {
+  width: 100%;
+  height: 7px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+  left: 0;
+}
+.guide::after {
+  content: '';
+  position: absolute;
+  background: currentColor;
+}
+.guide.x::after {
+  height: 100%;
+  width: 1px;
+  left: 3px;
+}
+.guide.y::after {
+  width: 100%;
+  height: 1px;
+  top: 3px;
+}
+.guide.snap,
+.guide.moving {
+  pointer-events: none;
+  color: #f55bcb;
+}
+#paper:has(#transformBox) .guide {
+  pointer-events: none;
+}
+@media (min-width: 901px) and (max-height: 835px) {
+  #tools button {
+    height: 32px;
+  }
+  #tools {
+    gap: 3px;
+  }
+}
+@media (min-width: 901px) and (max-height: 765px) {
+  #tools button {
+    height: 28px;
+  }
+  #tools hr {
+    margin: 3px;
+  }
+}

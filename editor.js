@@ -57,7 +57,21 @@ const layer = (name, w, h) => ({
   lock: false,
 })
 function documentOf(w, h, name) {
-  return { w, h, name, layers: [], a: 0, history: [], idx: -1, z: 1, x: 0, y: 0, fit: true, sel: null }
+  return {
+    w,
+    h,
+    name,
+    layers: [],
+    a: 0,
+    history: [],
+    idx: -1,
+    z: 1,
+    x: 0,
+    y: 0,
+    fit: true,
+    sel: null,
+    guides: [],
+  }
 }
 let docs = [],
   d,
@@ -112,6 +126,10 @@ const tools = [
   ['Circle', 'Ellipse', 'A'],
   ['Triangle', 'Triangle', 'Y'],
   ['Spline', 'Curve', 'K'],
+  ['ArrowUp', 'Arrow', 'J'],
+  ['Star', 'Star', 'N'],
+  ['Hexagon', 'Polygon', '6'],
+  ['RectangleHorizontal', 'Rounded rectangle', '8'],
   null,
   ['Hand', 'Pan', 'H'],
   ['ZoomIn', 'Zoom', 'Z'],
@@ -174,7 +192,7 @@ function snapshots() {
 function commit(name) {
   if (d.idx >= 0) d.dirty = true
   d.history.splice(++d.idx)
-  d.history.push({ name, w: d.w, h: d.h, layers: snapshots(), a: d.a, sel: d.sel })
+  d.history.push({ name, w: d.w, h: d.h, layers: snapshots(), a: d.a, sel: d.sel, guides: d.guides })
   // History shares unchanged canvases. Retain a bounded number of unique bitmap pixels.
   let seen = new Set(),
     pixels = 0
@@ -204,6 +222,7 @@ function restore(i) {
     a: h.a,
     layers: h.layers.map((l) => ({ ...l })),
     sel: h.sel,
+    guides: h.guides,
     idx: i,
   })
   refresh()
@@ -267,6 +286,7 @@ function layout() {
     top: Math.round((H - h) / 2 + d.y) + 'px',
     imageRendering: d.z >= 3 ? 'pixelated' : 'auto',
   })
+  drawRulers()
   el('grid').style.background = grid
     ? 'linear-gradient(#8886 1px,transparent 1px),linear-gradient(90deg,#8886 1px,transparent 1px)'
     : ''
@@ -303,7 +323,7 @@ function layout() {
       Move: 'Shift-drag to copy • Alt-drag to move selection outline',
       Crop: 'Drag a rectangle, then press Enter',
       ZoomIn: 'Click to zoom in • Right-click to zoom out',
-      Type: 'Click to place text',
+      Type: 'Click to add or edit text • Shift-click for new text',
     }[tool] || ''
 }
 function zoom(z, x = 0, y = 0) {
@@ -339,25 +359,54 @@ function bar() {
     sep +
     btn('Tools', tool, 'Choose tool', info()[1] + icon('ChevronDown', 14)) +
     sep
-  if (is('Brush Eraser Stamp Replace Slash Square Circle Triangle Spline'))
+  if (
+    is(
+      'Brush Eraser Stamp Replace Slash Square Circle Triangle ArrowUp Star Hexagon RectangleHorizontal Spline',
+    )
+  )
     s += slider('Size', size, 500, 1, 'px')
   if (is('Brush Eraser Stamp')) s += slider('Hardness', hardness)
   if (is('Type'))
     s +=
-      select('Font', ['Arial', 'Georgia', 'Verdana', 'Courier New', 'Impact', 'Times New Roman'], font) +
+      select('Font', fonts, font) +
       num('FontSize', fontSize, 1600, 1, 'px') +
       btn('Bold', null, 'Bold', '<b>B</b>', bold ? 'active' : '')
-  if (is('Square Circle Triangle')) s += select('Style', ['Outline', 'Fill', 'Fill and outline'], shape)
+  if (is('Square Circle Triangle ArrowUp Star Hexagon RectangleHorizontal'))
+    s += select('Style', ['Outline', 'Fill', 'Fill and outline'], shape)
+  if (is('Square Triangle ArrowUp Star Hexagon RectangleHorizontal'))
+    s += '<label>Roundness ' + num('Roundness', cornerRadius, 1000, 0, 'px') + '</label>'
+  if (shapeTool())
+    s +=
+      '<label class="checks"><input type="checkbox" id="separateShapes" ' +
+      (separateShapes ? 'checked' : '') +
+      '>New layer</label>'
+  if (is('Star Hexagon'))
+    s +=
+      '<label>' +
+      (tool === 'Star' ? 'Points' : 'Sides') +
+      num('Sides', polygonSides, 32, 3, '') +
+      '</label>'
   if (is('Spline')) s += slider('Bend', curve, 200, -200)
   if (is('Blend')) s += select('Gradient', ['Linear', 'Radial', 'Reflected'], gradient)
   if (is('PaintBucket WandSparkles Replace')) s += slider('Tolerance', tolerance)
-  if (is('Brush Pencil Eraser Stamp PaintBucket Blend Slash Square Circle Triangle Type Replace Spline'))
+  if (
+    is(
+      'Brush Pencil Eraser Stamp PaintBucket Blend Slash Square Circle Triangle ArrowUp Star Hexagon RectangleHorizontal Type Replace Spline',
+    )
+  )
     s += slider('Opacity', opacity)
   if (is('Brush Pencil Blend')) s += sep + ' Mode ' + select('Mode', blends, mode)
   if (is('Crop')) s += btn('Crop to selection', 'Check', 'Apply crop', 'Apply', 'primary', !d.sel)
+  if (is('Move'))
+    s +=
+      '<label class="checks"><input id="autoSelect" type="checkbox" ' +
+      (autoSelect ? 'checked' : '') +
+      '>Auto-select layer</label>'
+  if (is('Move Type') && active().text) s += btn('Edit text', 'Type', 'Edit text', 'Edit text')
   if (is('Move')) s += btn('Transform', 'Scaling', shortcut(keys.Transform), 'Transform')
   if (is('SquareDashed CircleDashed Lasso Move WandSparkles Crop'))
     s += btn('Deselect', 'X', 'Deselect', 'Deselect', '', !d.sel)
+  if (is('Move')) s += btn('Remove background', 'WandSparkles', 'Remove background', 'Remove background')
   if (is('Hand ZoomIn'))
     s += btn('Fit', 'Maximize', 'Fit to window', 'Fit') + btn('Actual size', null, 'Actual size', '100%')
   if (is('Pipette')) s += 'Sample visible colors'
@@ -426,7 +475,17 @@ function panels() {
       )
     a.children[1].before(layerThumb(l.img))
     a.querySelector('canvas').className = 'checker'
-    a.ondblclick = () => command('Rename layer')
+    if (l.text) {
+      a.querySelector('canvas').replaceWith(
+        Object.assign(document.createElement('button'), {
+          className: 'typeBadge',
+          innerHTML: icon('Type'),
+          title: 'Edit text',
+        }),
+      )
+      a.querySelector('.typeBadge').dataset.id = 'editType' + i
+    }
+    a.ondblclick = () => command(l.text ? 'Edit text' : 'Rename layer')
     a.ondragstart = (e) => e.dataTransfer.setData('text/plain', i)
     a.ondragover = (e) => e.preventDefault()
     a.ondrop = (e) => {
@@ -556,6 +615,18 @@ document.oninput = (e) => {
     }
   }
   switch (k) {
+    case 'Roundness':
+      cornerRadius = +v
+      break
+    case 'separateShapes':
+      separateShapes = a.checked
+      break
+    case 'Sides':
+      polygonSides = Math.round(+v)
+      break
+    case 'autoSelect':
+      autoSelect = a.checked
+      break
     case 'Size':
       size = +v
       break
@@ -808,6 +879,10 @@ function draw(e) {
   }
   if (is('Brush Eraser Pencil Replace Stamp')) return stroke(x, y)
   else if (tool === 'Move') {
+    if (!e.ctrlKey && !e.metaKey && (dx || dy)) [dx, dy] = snapBox(g.bounds, dx, dy, g.targets)
+    else clearSnaps()
+    g.dx = dx
+    g.dy = dy
     if (!g.subtract) {
       const c = ctx(ink)
       c.clearRect(0, 0, d.w, d.h)
@@ -824,19 +899,24 @@ function draw(e) {
         dy,
       }
   } else {
+    if (g.targets && !e.ctrlKey && !e.metaKey) {
+      ;[x, y] = snapPoint(x, y, g.targets)
+      dx = x - sx
+      dy = y - sy
+    }
     let c = ctx(ink)
     c.clearRect(0, 0, d.w, d.h)
     c.fillStyle = c.strokeStyle = col
     c.lineWidth = size
     c.lineCap = c.lineJoin = 'round'
-    if (e.shiftKey && !is('Lasso Slash Spline Blend')) {
+    if (e.shiftKey && !is('Lasso Slash Spline Blend ArrowUp')) {
       let r = Math.max(Math.abs(dx), Math.abs(dy))
       dx = dx < 0 ? -r : r
       dy = dy < 0 ? -r : r
       x = sx + dx
       y = sy + dy
     }
-    if (e.shiftKey && is('Slash Spline Blend')) {
+    if (e.shiftKey && is('Slash Spline Blend ArrowUp')) {
       let a = (Math.round((Math.atan2(dy, dx) * 4) / Math.PI) * Math.PI) / 4,
         r = Math.hypot(dx, dy)
       x = sx + r * Math.cos(a)
@@ -849,11 +929,8 @@ function draw(e) {
       c.moveTo(sx, sy)
       if (tool === 'Slash') c.lineTo(x, y)
       else c.quadraticCurveTo((sx + x) / 2 + (dy * curve) / 100, (sy + y) / 2 - (dx * curve) / 100, x, y)
-    } else if (tool === 'Triangle') {
-      c.moveTo((sx + x) / 2, sy)
-      c.lineTo(x, y)
-      c.lineTo(sx, y)
-      c.closePath()
+    } else if (is('Triangle Square ArrowUp Star Hexagon RectangleHorizontal')) {
+      shapePath(c, sx, sy, x, y)
     } else if (tool === 'Lasso') {
       g.path.push([x, y])
       for (let p of g.path) c.lineTo(...p)
@@ -908,15 +985,31 @@ function draw(e) {
         c.stroke()
       }
     }
+    if (g.shapeLayer) {
+      masked(ink)
+      const layers = d.layers.slice()
+      layers.splice(d.a + 1, 0, g.shapeLayer)
+      compose(screenCanvas, layers)
+      return
+    }
     paint(base, ink, tool === 'Blend' ? mode : 'source-over', opacity / 100, (g.out ??= fresh()))
   }
   render()
 }
+stage.ondblclick = (e) => {
+  if (tool !== 'Move' || transformSession || d.sel || dialog.open) return
+  const [x, y] = point(e)
+  if (x >= 0 && x < d.w && y >= 0 && y < d.h) {
+    const index = hitLayer(x, y, true)
+    if (index >= 0) editText(index)
+  }
+}
 stage.oncontextmenu = (e) => e.preventDefault()
 stage.onpointerdown = (e) => {
   if (transformSession) return transformDown(e)
-  if (drag) return
+  if (drag || guideDrag) return
   document.activeElement.blur()
+  let targets
   let [x, y] = point(e),
     pan = space || tool === 'Hand' || e.button === 1,
     col = e.button === 2 ? bg : fg
@@ -942,7 +1035,41 @@ stage.onpointerdown = (e) => {
       commit('Magic wand')
       return
     }
-    if (!is('SquareDashed CircleDashed Lasso Crop') && !canEdit()) return
+    if (tool === 'Move' && autoSelect && !d.sel) {
+      const i = hitLayer(x, y)
+      if (i < 0) return
+      if (i !== d.a) {
+        d.a = i
+        panels()
+        bar()
+        $('.layer.selected')?.scrollIntoView({ block: 'nearest' })
+      }
+    }
+    if (tool === 'Type') {
+      const index = e.shiftKey ? -1 : hitLayer(x, y, true)
+      if (index < 0 && snapping) [x, y] = snapPoint(x, y, snapTargets(-1))
+      clearSnaps()
+      editText(index, x, y, col)
+      return
+    }
+    if (!is('SquareDashed CircleDashed Lasso Crop') && !(separateShapes && shapeTool()) && !canEdit())
+      return
+    if (
+      !is('SquareDashed CircleDashed Lasso Crop') &&
+      !(separateShapes && shapeTool()) &&
+      !(tool === 'Move' && !d.sel && !e.shiftKey) &&
+      !requireBitmap()
+    )
+      return
+    if (
+      snapping &&
+      is('Square Circle Triangle Star ArrowUp Hexagon RectangleHorizontal Slash Spline') &&
+      !e.ctrlKey &&
+      !e.metaKey
+    ) {
+      targets = snapTargets(-1)
+      ;[x, y] = snapPoint(x, y, targets)
+    }
     if (tool === 'PaintBucket') {
       paint(active().img, flood(x, y, rgbOf(col), e.shiftKey))
       commit('Paint bucket')
@@ -959,25 +1086,11 @@ stage.onpointerdown = (e) => {
         return
       }
     }
-    if (tool === 'Type') {
-      modal('Add text', '<textarea id="words" placeholder="Enter text" autofocus></textarea>', () => {
-        let a = fresh(),
-          c = ctx(a)
-        c.font = (bold ? 'bold ' : '') + fontSize + 'px ' + font
-        c.textBaseline = 'top'
-        c.fillStyle = col
-        el('words')
-          .value.split('\n')
-          .forEach((s, i) => c.fillText(s, x, y + i * fontSize * 1.2))
-        paint(active().img, a)
-        commit('Text')
-      })
-      return
-    }
   }
   stage.setPointerCapture(e.pointerId)
   let base = active().img
   drag = {
+    targets,
     add: e.ctrlKey || e.metaKey,
     subtract: e.altKey,
     pan,
@@ -996,9 +1109,15 @@ stage.onpointerdown = (e) => {
     sel: d.sel,
   }
   if (pan) return
+  if (shapeTool() && separateShapes)
+    drag.shapeLayer = { ...layer(info()[1], 1, 1), img: drag.ink, opacity }
   if (is('Brush Eraser Pencil Replace Stamp')) drag.out = copy(base)
   if (tool === 'Move') {
     drag.subtract = drag.subtract && !!d.sel
+    if (snapping) {
+      drag.targets = snapTargets()
+      drag.bounds = d.sel || boundsOf(base)
+    }
     drag.part = d.sel && !drag.subtract ? masked(copy(base)) : base
     drag.back =
       e.shiftKey || e.altKey ? base : d.sel ? masked(copy(base), d.sel, 'destination-out') : null
@@ -1050,12 +1169,32 @@ stage.onpointerup = (e) => {
   let g = drag
   drag = null
   if (g.pan) return
+  clearSnaps()
+  if (g.shapeLayer) {
+    if (boundsOf(g.ink)) insert(g.shapeLayer)
+    else render()
+    return
+  }
+  if (tool === 'Move') {
+    if (!g.dx && !g.dy && !e.shiftKey) {
+      active().img = g.base
+      d.sel = g.sel
+      render()
+      return
+    }
+    if (active().text) {
+      active().text = transformText(active().text, new DOMMatrix().translate(g.dx, g.dy))
+      active().img = textImage(active().text)
+    }
+  }
   if (is('SquareDashed CircleDashed Lasso Crop'))
     d.sel = combineSelection(g.ink, g.add && tool !== 'Crop', g.subtract && tool !== 'Crop')
   if (tool === 'Move' && d.sel) d.sel = selection(offset(g.sel.mask, d.sel.dx, d.sel.dy))
   commit(info()[1])
 }
 function cancelDrag() {
+  clearSnaps()
+  cancelGuide()
   if (transformSession?.gesture) {
     transformSession.pose = transformSession.gesture.start
     transformSession.gesture = null
@@ -1075,7 +1214,7 @@ function wheelZoom(e, r) {
 }
 stage.onwheel = (e) => {
   e.preventDefault()
-  if (!drag && !transformSession?.gesture) wheelZoom(e, Math.exp(-e.deltaY * 0.002))
+  if (!guideDrag && !drag && !transformSession?.gesture) wheelZoom(e, Math.exp(-e.deltaY * 0.002))
 }
 function modal(title, body, ok, label = 'Apply') {
   form.innerHTML =
@@ -1118,8 +1257,25 @@ function valid(w, h) {
     throw Error('Use dimensions up to 16,384 px and 40 megapixels.')
 }
 function changeSize(w, h, fn, name) {
+  const matrix = new DOMMatrix()
+  // All document-wide geometry operations use one affine map for text and guides.
+  if (name === 'Resize') matrix.scaleSelf(w / d.w, h / d.h)
+  else if (name === 'Canvas size') {
+    const k = [0.5, 0, 1][el('Anchor').selectedIndex]
+    matrix.translateSelf(Math.round((w - d.w) * k), Math.round((h - d.h) * k))
+  } else if (name === 'Crop to selection') matrix.translateSelf(-d.sel.x, -d.sel.y)
+  else
+    matrix
+      .translateSelf(w / 2, h / 2)
+      .rotateSelf(name === 'Rotate left' ? -90 : name === 'Rotate right' ? 90 : 180)
+      .translateSelf(-d.w / 2, -d.h / 2)
+  mapGuides(matrix, w, h)
   d.layers = d.layers.map((l) => {
     let a = canvas(w, h)
+    if (l.text) {
+      const text = transformText(l.text, matrix)
+      return { ...l, text, img: textImage(text, a) }
+    }
     fn(ctx(a), l.img)
     return { ...l, img: a }
   })
@@ -1426,6 +1582,7 @@ function project() {
     w: d.w,
     h: d.h,
     a: d.a,
+    guides: d.guides,
     layers: d.layers.map((l) => ({ ...l, img: l.img.toDataURL() })),
   }
   download(new Blob([JSON.stringify(doc)], { type: 'application/json' }), d.name + '.tspaint')
@@ -1467,13 +1624,25 @@ async function loadFiles(files, asLayer) {
         let p = JSON.parse(await file.text())
         valid(p.w, p.h)
         let doc = documentOf(p.w, p.h, String(p.name))
+        if (Array.isArray(p.guides))
+          doc.guides = p.guides.filter(
+            (g) =>
+              g &&
+              ['x', 'y'].includes(g.axis) &&
+              Number.isFinite(g.value) &&
+              g.value >= 0 &&
+              g.value <= (g.axis === 'x' ? p.w : p.h),
+          )
         for (let l of p.layers) {
           if (!/^data:image\/png;base64,/.test(l.img)) throw Error('Invalid layer')
           let im = new Image()
           im.src = l.img
           await im.decode()
           let a = layer(String(l.name), p.w, p.h)
-          ctx(a.img).drawImage(im, 0, 0)
+          if (validText(l.text)) {
+            a.text = l.text
+            textImage(l.text, a.img)
+          } else ctx(a.img).drawImage(im, 0, 0)
           doc.layers.push({
             ...a,
             visible: !!l.visible,
@@ -1517,7 +1686,7 @@ document.onpaste = (e) => {
   else if (clipboard) place(clipboard, 'Pasted layer')
 }
 function erase() {
-  if (!canEdit()) return
+  if (!canEdit() || !requireBitmap()) return
   active().img = d.sel ? masked(copy(active().img), d.sel, 'destination-out') : fresh()
   commit('Delete pixels')
 }
@@ -1847,8 +2016,22 @@ const menus = {
     'Deselect',
     'Invert selection',
   ],
-  View: ['Zoom in', 'Zoom out', 'Actual size', 'Fit', 'Grid', 'Toggle panels'],
+  View: [
+    'Rulers',
+    'Show guides',
+    'Add guide',
+    'Clear guides',
+    'Snapping',
+    '-',
+    'Zoom in',
+    'Zoom out',
+    'Actual size',
+    'Fit',
+    'Grid',
+    'Toggle panels',
+  ],
   Image: [
+    'Remove background',
     'Crop to selection',
     'Resize',
     'Canvas size',
@@ -1863,6 +2046,8 @@ const menus = {
   ],
   Layers: [
     'Add layer',
+    'Edit text',
+    'Rasterize text',
     'Import as layer',
     'Duplicate layer',
     'Rename layer',
@@ -1881,6 +2066,8 @@ const menus = {
   About: ['About TSPaint', 'GitHub Repo'],
 }
 const keys = {
+  Rulers: 'Shift+R',
+  Snapping: 'Shift+S',
   Transform: 'Ctrl+T or Shift+T',
   'Keyboard shortcuts': '?',
   'Copy merged': 'Ctrl+Shift+C',
@@ -1930,6 +2117,8 @@ function shortcutGuide() {
       ['Show this guide', '?'],
     ],
     View: [
+      'Rulers',
+      'Snapping',
       'Fit',
       'Actual size',
       'Zoom in',
@@ -2034,7 +2223,16 @@ function popup(k, a) {
             .join('')
         : menus[k]
             .map((n) =>
-              n === '-' ? '<hr>' : btn(n, null, n, n + '<small>' + shortcut(keys[n] || '') + '</small>'),
+              n === '-'
+                ? '<hr>'
+                : btn(
+                    n,
+                    { Rulers: rulers, 'Show guides': showGuides, Snapping: snapping, Grid: grid }[n]
+                      ? 'Check'
+                      : null,
+                    n,
+                    n + '<small>' + shortcut(keys[n] || '') + '</small>',
+                  ),
             )
             .join('')
   menu.style.left = Math.max(0, Math.min(innerWidth - menu.offsetWidth, r.left)) + 'px'
@@ -2042,6 +2240,10 @@ function popup(k, a) {
 }
 function choose(k) {
   tool = k
+  if (k === 'RectangleHorizontal') cornerRadius = 24
+  if (k === 'Square') cornerRadius = 0
+  if (k === 'Star') polygonSides = 5
+  if (k === 'Hexagon') polygonSides = 6
   bar()
   outline()
   layout()
@@ -2052,7 +2254,7 @@ document.onpointerdown = (e) => {
 }
 document.onclick = (e) => {
   let a = e.target.closest('[data-id]')
-  if (!a || drag || transformSession?.gesture) return
+  if (!a || drag || guideDrag || transformSession?.gesture) return
   let k = a.dataset.id
   if (k.startsWith('menu') || k === 'Tools') {
     if (!menu.hidden && menu.dataset.key === k) menu.hidden = true
@@ -2098,6 +2300,7 @@ function command(k) {
     w = d.w,
     h = d.h,
     m = k.match(/^(tab|close|layer|vis|lock|hist)(\d+)$/)
+  if (/^editType[0-9]+$/.test(k)) return editText(+k.slice(8))
   if (m) {
     let i = +m[2]
     switch (m[1]) {
@@ -2123,8 +2326,10 @@ function command(k) {
         )
         break
       case 'layer':
+        if (d.a === i) break
         d.a = i
         panels()
+        bar()
         break
       case 'vis':
         d.layers[i].visible = !d.layers[i].visible
@@ -2141,7 +2346,7 @@ function command(k) {
     return
   }
   if ([...effects, ...adjustments].includes(k)) {
-    if (canEdit()) effect(k)
+    if (canEdit() && requireBitmap()) effect(k)
     return
   }
   switch (k) {
@@ -2154,6 +2359,37 @@ function command(k) {
     case 'Import as layer':
       importing = k !== 'Open'
       el('files').click()
+      break
+    case 'Remove background':
+      return removeBackground()
+    case 'Edit text':
+      if (l.text) editText(d.a)
+      else say('Select a text layer to edit.')
+      break
+    case 'Rasterize text':
+      if (l.text && canEdit()) {
+        delete l.text
+        commit(k)
+      } else if (!l.text) say('Select a text layer first.')
+      break
+    case 'Rulers':
+      rulers = !rulers
+      layout()
+      break
+    case 'Snapping':
+      snapping = !snapping
+      say(snapping ? 'Snapping on' : 'Snapping off')
+      break
+    case 'Show guides':
+      showGuides = !showGuides
+      guideNodes()
+      break
+    case 'Clear guides':
+      d.guides = []
+      commit(k)
+      break
+    case 'Add guide':
+      addGuide()
       break
     case 'Open sample':
       openDoc(landscape())
@@ -2252,7 +2488,16 @@ function command(k) {
       let horizontal = k.includes('horizontal'),
         single = k.includes('layer')
       if (single && !canEdit()) return
+      const matrix = new DOMMatrix()
+        .translate(horizontal ? w : 0, horizontal ? 0 : h)
+        .scale(horizontal ? -1 : 1, horizontal ? 1 : -1)
+      if (!single) mapGuides(matrix, w, h)
       for (let a of single ? [l] : d.layers) {
+        if (a.text) {
+          a.text = transformText(a.text, matrix)
+          a.img = textImage(a.text)
+          continue
+        }
         let b = fresh(),
           c = ctx(b)
         c.translate(horizontal ? w : 0, horizontal ? 0 : h)
@@ -2360,7 +2605,7 @@ function command(k) {
     case 'Quick guide':
       modal(
         k,
-        '<p>Use Layers → Transform to resize with the corners or sides. Drag inside to move. Rotate with the round handle or drag outside the box. Press Enter to apply or Esc to cancel.</p><p>Use File → New for a blank canvas. Drop an image to open it, or Shift-drop and paste to add layers.</p><p>Right-click to paint with the secondary color. Shift constrains shapes and lines, or fills all matching colors with Bucket and Wand. Ctrl-drag adds to a selection and Alt-drag subtracts. Alt-click sets a clone source.</p><p>Double-click a layer to rename it. Drag layers to reorder. Save a .tspaint project to keep layers before closing this tab. Export creates a flat image.</p><p>Everything runs locally in your browser.</p>',
+        '<p>Use Layers → Transform to resize with the corners or sides. Drag inside to move. Rotate with the round handle or drag outside the box. Press Enter to apply or Esc to cancel.</p><p>Use File → New for a blank canvas. Drop an image to open it, or Shift-drop and paste to add layers.</p><p>Right-click to paint with the secondary color. Shift constrains shapes and lines, or fills all matching colors with Bucket and Wand. Ctrl-drag adds to a selection and Alt-drag subtracts. Alt-click sets a clone source.</p><p>Double-click a layer to rename it. Drag layers to reorder. Save a .tspaint project to keep layers before closing this tab. Export creates a flat image.</p><p>Use T to add or edit text. Drag from rulers to create guides. Shift+S toggles snapping. Image → Remove background keeps an original layer.</p><p>Everything runs locally in your browser.</p>',
         () => {},
         'Done',
       )
@@ -2383,7 +2628,7 @@ document.onkeydown = (e) => {
     if (e.key === 'Enter') document.activeElement.blur()
     return
   }
-  if (drag) return
+  if (drag || guideDrag) return
   let k = e.key.toLowerCase(),
     cmd = e.ctrlKey || e.metaKey
   if (k === ' ') {
@@ -2411,6 +2656,8 @@ document.onkeydown = (e) => {
         '-': 'Zoom out',
       }[k]
     : {
+        r: e.shiftKey ? 'Rulers' : 'Replace',
+        s: e.shiftKey ? 'Snapping' : 'Stamp',
         t: e.shiftKey ? 'Transform' : 'Type',
         '?': 'Keyboard shortcuts',
         delete: 'Delete pixels',
@@ -2431,7 +2678,11 @@ document.onkeydown = (e) => {
       x = k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0,
       y = k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0
     let a = active().img
-    if (d.sel) {
+    if (active().text) {
+      if (d.sel) return say('Deselect to move the entire text layer.')
+      active().text = transformText(active().text, new DOMMatrix().translate(x, y))
+      active().img = textImage(active().text)
+    } else if (d.sel) {
       let b = masked(copy(a), d.sel, 'destination-out')
       if (!e.altKey) {
         ctx(b).drawImage(masked(copy(a)), x, y)
