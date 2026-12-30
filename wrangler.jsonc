@@ -1,0 +1,6 @@
+{
+  "name": "tspaint",
+  "compatibility_date": "2026-01-01",
+  "assets": { "directory": "./dist" },
+  "build": { "command": "node bundle.mjs" }
+}

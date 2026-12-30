@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' data: blob:; connect-src 'none'; worker-src blob:; style-src 'self' 'unsafe-inline'"
+    />
+    <title>tspaint.net</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg width="31" height="32" viewBox="0 0 32 32">
+          <path fill="#249b94" d="M1 21l15-8 15 8-15 9z" />
+          <path fill="#172125" d="M0 18l16-9 16 9-16 9z" />
+          <path fill="#47cebb" d="M1 15l15-8 15 8-15 9z" />
+          <path fill="#172125" d="M0 12l16-9 16 9-16 9z" />
+          <path fill="#70f2d2" d="M1 9l15-8 15 8-15 9z" /></svg
+        >tspaint<span>.net</span></strong
+      >
+      <nav></nav>
+      <div class="grow"></div>
+      <div id="actions"></div>
+    </header>
+    <section id="bar"></section>
+    <main>
+      <div id="rail">
+        <div id="tools"></div>
+        <div id="inks"></div>
+      </div>
+      <article>
+        <div id="tabs"></div>
+        <div id="stage">
+          <div id="paper" class="checker">
+            <canvas id="screen"></canvas><canvas id="overlay"></canvas>
+            <div id="grid"></div>
+          </div>
+          <div id="ring"></div>
+        </div>
+      </article>
+      <aside>
+        <section id="colors">
+          <div class="title">
+            Color
+            <div class="grow"></div>
+            <div id="pick"></div>
+          </div>
+          <div id="sv"><i></i></div>
+          <div id="hue"><i></i></div>
+          <div id="hexrow">
+            <input type="color" id="native" aria-label="Choose color" /><label
+              ># <input id="hex" maxlength="6" aria-label="Hex color"
+            /></label>
+            <div id="rgb"></div>
+          </div>
+          <div id="swatches"></div>
+        </section>
+        <div id="panels"></div>
+        <div id="props"></div>
+        <div id="list"></div>
+        <div id="layerbar"></div>
+      </aside>
+    </main>
+    <footer></footer>
+    <div id="menu" hidden></div>
+    <div id="toast" hidden></div>
+    <dialog><form method="dialog"></form></dialog>
+    <input id="files" hidden type="file" accept="image/*,.tspaint" multiple />
+    <script src="vendor/icons.js"></script>
+    <script src="vendor/fflate.js"></script>
+    <script src="png.js"></script>
+    <script src="sample.js"></script>
+    <script src="editor.js"></script>
+  </body>
+</html>
