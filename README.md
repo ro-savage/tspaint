@@ -2,7 +2,7 @@
 
 A free, open-source raster editor with layers. No ads, tracking, or uploads. Your images and edits stay in the browser.
 
-Open **tspaint.html** in a current desktop browser. The portable file includes the editor, artwork, icons, compression code, and licenses. You can also open **index.html** directly or publish it with style.css, sample.js, png.js, editor.js, and vendor/ on any static host. No build, server API, account, or network connection is required.
+Open **tspaint.html** in a current desktop browser. The portable file includes the editor, artwork, icons, compression code, and licenses. You can also open **index.html** directly or publish it with style.css, sample.js, png.js, transform.js, editor.js, and vendor/ on any static host. No build, server API, account, or network connection is required.
 
 ## Working with images
 
@@ -27,7 +27,13 @@ Open **Help → Keyboard shortcuts** or press **?** to search by key or action. 
 | Open / save project / export | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | Cancel preview or drag | Escape |
 
-Free Transform acts on the selection or the active layer. Set Rotation in degrees and click Apply. If Ctrl+T or ⌘T opens a new browser tab, use Shift+T or **Layers → Transform**.
+Free Transform puts a box around the selection or the visible pixels of the active layer.
+
+- Drag inside to move. Drag a corner for proportional resizing, Shift-drag a corner to stretch freely, or drag a side to stretch one axis.
+- Drag the round handle or outside the box to rotate. Ctrl, Command, or Alt/Option while starting a drag also rotates. Hold Shift to snap to 15° steps.
+- Enter exact percentages, rotation in degrees, or X/Y offsets in pixels on the toolbar. Press Enter to apply or Escape to cancel. Switching tools applies the transform. Pixels moved beyond the document edges are clipped when applied.
+
+If Ctrl+T or ⌘T opens a new browser tab, use Shift+T or **Layers → Transform**.
 
 ## Techniques
 
@@ -49,6 +55,8 @@ The optional smoke test needs Node.js, Google Chrome, and playwright-core. Run `
 
 
 ## Cloudflare Workers
+
+For drag-and-drop hosting, upload the **dist** folder. It contains one self-contained **index.html** at its root. Run `node bundle.mjs` after source changes to refresh it.
 
 The [static assets configuration](https://developers.cloudflare.com/workers/static-assets/get-started/) serves only the generated site from `dist/`. No backend or bindings are needed.
 

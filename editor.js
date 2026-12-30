@@ -209,6 +209,7 @@ function restore(i) {
   refresh()
 }
 function openDoc(doc) {
+  finishTransform(true)
   docs.push(doc)
   d = doc
   source = null
@@ -290,6 +291,11 @@ function layout() {
   el('pct').textContent = Math.round(d.z * 100) + '%'
   el('zoom').value = Math.log2(d.z) * 10
   paintRange(el('zoom'))
+  if (transformSession) {
+    positionTransform()
+    el('hint').textContent = 'Drag corners to scale • Ctrl, ⌘ or Alt-drag to rotate • Shift snaps to 15°'
+    return
+  }
   el('hint').textContent =
     {
       Stamp: 'Alt-click to set the clone source',
@@ -326,6 +332,7 @@ function slider(name, v, max = 100, min = 0, unit = '%') {
   return `<label>${name}<input type="range" aria-label="${name} slider" id="r${name}" min="${min}" max="${max}" value="${v}">${num(name, v, max, min, unit)}</label>`
 }
 function bar() {
+  if (transformSession) return transformBar()
   let s =
     btn('Undo', 'Undo2', 'Undo (Ctrl+Z)', '', '', !d.idx) +
     btn('Redo', 'Redo2', 'Redo (Ctrl+Shift+Z)', '', '', d.idx === d.history.length - 1) +
@@ -442,6 +449,7 @@ function panels() {
     .join('')
 }
 function reorder(i, j) {
+  finishTransform(true)
   if (j < 0 || j >= d.layers.length || i === j) return
   d.layers.splice(j, 0, d.layers.splice(i, 1)[0])
   d.a = j
@@ -906,6 +914,7 @@ function draw(e) {
 }
 stage.oncontextmenu = (e) => e.preventDefault()
 stage.onpointerdown = (e) => {
+  if (transformSession) return transformDown(e)
   if (drag) return
   document.activeElement.blur()
   let [x, y] = point(e),
@@ -1013,6 +1022,7 @@ stage.onpointerdown = (e) => {
   draw(e)
 }
 stage.onpointermove = (e) => {
+  if (transformSession) return transformMove(e)
   let [x, y] = point(e),
     r = stage.getBoundingClientRect()
   el('pos').textContent =
@@ -1035,6 +1045,7 @@ stage.onpointerleave = () => {
   el('pos').textContent = ''
 }
 stage.onpointerup = (e) => {
+  if (transformSession) return transformUp(e)
   if (!drag) return
   let g = drag
   drag = null
@@ -1045,6 +1056,11 @@ stage.onpointerup = (e) => {
   commit(info()[1])
 }
 function cancelDrag() {
+  if (transformSession?.gesture) {
+    transformSession.pose = transformSession.gesture.start
+    transformSession.gesture = null
+    queueTransform()
+  }
   if (drag) {
     active().img = drag.base
     d.sel = drag.sel
@@ -1059,7 +1075,7 @@ function wheelZoom(e, r) {
 }
 stage.onwheel = (e) => {
   e.preventDefault()
-  if (!drag) wheelZoom(e, Math.exp(-e.deltaY * 0.002))
+  if (!drag && !transformSession?.gesture) wheelZoom(e, Math.exp(-e.deltaY * 0.002))
 }
 function modal(title, body, ok, label = 'Apply') {
   form.innerHTML =
@@ -1430,6 +1446,7 @@ async function decode(blob) {
   }
 }
 function place(img, name) {
+  finishTransform(true)
   d.sel = null
   let l = layer(name, d.w, d.h),
     s = Math.min(1, d.w / img.width, d.h / img.height)
@@ -1591,24 +1608,13 @@ function effect(name) {
       'Motion blur': [['Distance', 12, 80, 1]],
       Pixelate: [['Block', 10, 100, 1]],
       'Oil painting': [['Radius', 3, 12, 1]],
-      Transform: [
-        ['Scale', 100, 400, 1],
-        ['Rotation', 0, 180, -180],
-        ['Horizontal', 0, w, -w],
-        ['Vertical', 0, h, -h],
-      ],
     }[name] ||
     (['Auto level', 'Black and white', 'Invert colors', 'Sepia'].includes(name)
       ? []
       : [['Amount', 40, 100]])
-  // The transform preview only changes the matrix, never the source pixels.
-  const transforming = name === 'Transform'
-  const part = transforming && d.sel ? masked(copy(base)) : base
-  const back = transforming && d.sel ? masked(copy(base), d.sel, 'destination-out') : null
-  const transformOutput = transforming ? fresh() : null
   function preview() {
-    let [u, v, t, q] = controls.map(([id]) => +el(id).value),
-      a = transformOutput || fresh(),
+    let [u, v, t] = controls.map(([id]) => +el(id).value),
+      a = fresh(),
       c = ctx(a)
     let filter = {
       'Brightness / Contrast': 'brightness(' + (100 + u) + '%) contrast(' + (100 + v) + '%)',
@@ -1618,19 +1624,7 @@ function effect(name) {
       'Gaussian blur': 'blur(' + u + 'px)',
       Glow: 'blur(' + u / 4 + 'px)',
     }
-    if (name === 'Transform') {
-      let s = d.sel || { x: 0, y: 0, w, h },
-        x = s.x + s.w / 2,
-        y = s.y + s.h / 2
-      c.resetTransform()
-      c.clearRect(0, 0, w, h)
-      if (back) c.drawImage(back, 0, 0)
-      c.translate(x + t, y + q)
-      c.rotate((v * Math.PI) / 180)
-      c.scale(u / 100, u / 100)
-      c.drawImage(part, -x, -y)
-      c.resetTransform()
-    } else if (filter[name]) {
+    if (filter[name]) {
       if (name === 'Glow') {
         c.drawImage(base, 0, 0)
         c.globalCompositeOperation = 'screen'
@@ -1785,7 +1779,7 @@ function effect(name) {
         }
       c.putImageData(im, 0, 0)
     }
-    if (d.sel && name !== 'Transform') {
+    if (d.sel) {
       let b = masked(copy(base), d.sel, 'destination-out')
       ctx(b).drawImage(masked(a), 0, 0)
       a = b
@@ -1802,7 +1796,7 @@ function effect(name) {
     pending,
     edited = active()
   modal(
-    transforming ? 'Free Transform' : name,
+    name,
     controls.map(([id, value, max, min = 0]) => slider(id, value, max, min, '')).join(''),
     () => {
       if (pending) {
@@ -1810,7 +1804,6 @@ function effect(name) {
         preview()
       }
       applied = true
-      if (name === 'Transform') d.sel = null
       commit(name)
     },
   )
@@ -1818,13 +1811,10 @@ function effect(name) {
   form.querySelectorAll('input[type=range]').forEach(paintRange)
   form.oninput = () => {
     clearTimeout(pending)
-    pending = setTimeout(
-      () => {
-        pending = null
-        preview()
-      },
-      transforming ? 16 : 100,
-    )
+    pending = setTimeout(() => {
+      pending = null
+      preview()
+    }, 100)
   }
   dialog.addEventListener(
     'close',
@@ -1887,7 +1877,7 @@ const menus = {
   ],
   Adjustments: adjustments,
   Effects: effects,
-  Help: ['Quick guide', 'Keyboard shortcuts'],
+  Help: ['Quick guide', 'Keyboard shortcuts', 'GitHub'],
   About: ['About TSPaint', 'GitHub Repo'],
 }
 const keys = {
@@ -1965,6 +1955,14 @@ function shortcutGuide() {
       ['Nudge 10 px', 'Shift + arrows'],
       ['Match all with Wand or Bucket', 'Shift + click'],
     ],
+    'Free Transform': [
+      ['Resize proportionally', 'Drag corner'],
+      ['Stretch freely', 'Shift + corner'],
+      ['Stretch one axis', 'Drag side'],
+      ['Rotate', 'Ctrl or Alt + drag'],
+      ['Snap rotation', 'Shift + rotate'],
+      ['Apply / cancel', 'Enter / Esc'],
+    ],
     Tools: tools.filter(Boolean).map(([, name, key]) => [name, key]),
   }
   const sections = Object.entries(groups)
@@ -2017,6 +2015,7 @@ $('nav').innerHTML =
     .map((k) => btn('menu' + k, null, k, k))
     .join('')
 el('actions').innerHTML =
+  btn('New', 'FilePlus', 'New image', 'New') +
   btn('Open', 'FolderOpen', 'Open image', 'Open') +
   btn('Export', 'Download', 'Export image', 'Export', 'primary') +
   btn('Toggle panels', 'PanelRight', 'Toggle panels', '', 'mobilebutton')
@@ -2053,7 +2052,7 @@ document.onpointerdown = (e) => {
 }
 document.onclick = (e) => {
   let a = e.target.closest('[data-id]')
-  if (!a || drag) return
+  if (!a || drag || transformSession?.gesture) return
   let k = a.dataset.id
   if (k.startsWith('menu') || k === 'Tools') {
     if (!menu.hidden && menu.dataset.key === k) menu.hidden = true
@@ -2073,6 +2072,19 @@ $('nav').onpointerover = (e) => {
   }
 }
 function command(k) {
+  if (k === 'Transform') return beginTransform()
+  if (transformSession) {
+    if (k === 'Reset transform') {
+      transformSession.pose = { ...transformSession.initial }
+      positionTransform()
+      return queueTransform()
+    }
+    if (k === 'Cancel transform' || k === 'Undo') return finishTransform(false)
+    if (!['Zoom in', 'Zoom out', 'Fit', 'Actual size', 'Grid', 'Toggle panels'].includes(k)) {
+      finishTransform(true)
+      if (k === 'Apply transform') return
+    }
+  }
   if (tools.some((t) => t?.[0] === k)) {
     choose(k)
     return
@@ -2128,7 +2140,7 @@ function command(k) {
     }
     return
   }
-  if ([...effects, ...adjustments, 'Transform'].includes(k)) {
+  if ([...effects, ...adjustments].includes(k)) {
     if (canEdit()) effect(k)
     return
   }
@@ -2327,6 +2339,7 @@ function command(k) {
       bold = !bold
       bar()
       break
+    case 'GitHub':
     case 'GitHub Repo':
       window.open(repoURL, '_blank', 'noopener,noreferrer')
       break
@@ -2347,7 +2360,7 @@ function command(k) {
     case 'Quick guide':
       modal(
         k,
-        '<p>Use File → New for a blank canvas. Drop an image to open it, or Shift-drop and paste to add layers.</p><p>Right-click to paint with the secondary color. Shift constrains shapes and lines, or fills all matching colors with Bucket and Wand. Ctrl-drag adds to a selection and Alt-drag subtracts. Alt-click sets a clone source.</p><p>Double-click a layer to rename it. Drag layers to reorder. Save a .tspaint project to keep layers before closing this tab. Export creates a flat image.</p><p>Everything runs locally in your browser.</p>',
+        '<p>Use Layers → Transform to resize with the corners or sides. Drag inside to move. Rotate with the round handle or drag outside the box. Press Enter to apply or Esc to cancel.</p><p>Use File → New for a blank canvas. Drop an image to open it, or Shift-drop and paste to add layers.</p><p>Right-click to paint with the secondary color. Shift constrains shapes and lines, or fills all matching colors with Bucket and Wand. Ctrl-drag adds to a selection and Alt-drag subtracts. Alt-click sets a clone source.</p><p>Double-click a layer to rename it. Drag layers to reorder. Save a .tspaint project to keep layers before closing this tab. Export creates a flat image.</p><p>Everything runs locally in your browser.</p>',
         () => {},
         'Done',
       )
@@ -2356,6 +2369,10 @@ function command(k) {
 }
 document.onkeydown = (e) => {
   if (dialog.open) return
+  if (transformSession) {
+    menu.hidden = true
+    return transformKey(e)
+  }
   if (e.key === 'Escape') {
     menu.hidden = true
     cancelDrag()
@@ -2432,7 +2449,7 @@ document.onkeydown = (e) => {
 window.onkeyup = (e) => {
   if (e.key === ' ' && space) {
     space = false
-    bar()
+    if (!transformSession) bar()
   }
 }
 window.onblur = () => {
@@ -2440,7 +2457,7 @@ window.onblur = () => {
   cancelDrag()
 }
 window.onbeforeunload = (e) => {
-  if (docs.some((doc) => doc.dirty)) {
+  if ((transformSession && changedTransform(transformSession)) || docs.some((doc) => doc.dirty)) {
     e.preventDefault()
     e.returnValue = true
   }

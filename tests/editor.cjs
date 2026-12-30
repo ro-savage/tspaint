@@ -50,15 +50,28 @@ const { chromium } = require('playwright-core'),
     assert.equal(await run('tool'), 'Type')
     for (const shortcut of ['Control+t', 'Meta+t', 'Shift+t']) {
       await p.keyboard.press(shortcut)
-      assert.equal(await p.textContent('dialog h2'), 'Free Transform')
+      await p.waitForSelector('#transformBox')
+      assert.equal(await p.locator('[data-handle]').count(), 9)
       await p.fill('#Rotation', '45')
       await p.keyboard.press('Escape')
-      await p.waitForFunction(() => !dialog.open && !dialog.classList.contains('preview'))
+      await p.waitForSelector('#transformBox', { state: 'detached' })
     }
     await p.keyboard.press('?')
     await p.fill('#searchKeys', 'transform')
     assert.equal(await p.locator('.binding:visible').count(), 1)
     await submit()
+    await click('menuHelp')
+    const linked = await p.evaluate(() => {
+      const open = window.open
+      let url
+      window.open = (href) => {
+        url = href
+      }
+      document.querySelector('#menu [data-id="GitHub"]').click()
+      window.open = open
+      return url
+    })
+    assert.equal(linked, 'https://github.com/ro-savage/tspaint')
     await click('menuAbout')
     await click('About TSPaint')
     assert.equal(await p.locator('form a').getAttribute('href'), 'https://github.com/ro-savage/tspaint')
@@ -109,7 +122,7 @@ const { chromium } = require('playwright-core'),
     await p.waitForFunction(() => d.name === 'sample.png')
     assert.equal(await run('d.w'), 1600)
     assert.equal(await run('d.layers.length'), 1)
-    await click('New')
+    await p.click('#actions [data-id=New]')
     await p.fill('#width', '240')
     await p.fill('#height', '160')
     await submit()
@@ -123,8 +136,68 @@ const { chromium } = require('playwright-core'),
     await click('vis1')
     assert.deepEqual(await pixel(), [255, 255, 255, 255])
     await click('vis1')
+    await p.keyboard.press('Shift+t')
+    assert.ok(await run('transformSession.initial.w < d.w && transformSession.initial.h < d.h'))
+    await p.fill('#Rotation', '90')
+    await click('Apply transform')
+    assert.deepEqual(
+      await run('[...ctx(screenCanvas).getImageData(50,24,1,1).data]'),
+      [54, 219, 180, 255],
+    )
+    await click('Undo')
     await click('SquareDashed')
     await draw(10, 10, 110, 90)
+    // Use real pointer gestures on a known selection at 100% zoom.
+    const dragHandle = async (key, dx, dy, modifier) => {
+      const node = key ? '[data-handle="' + key + '"]' : '#transformBox'
+      const r = await p.locator(node).boundingBox()
+      const x = r.x + r.width / 2,
+        y = r.y + r.height / 2
+      if (modifier) await p.keyboard.down(modifier)
+      await p.mouse.move(x, y)
+      await p.mouse.down()
+      await p.mouse.move(x + dx, y + dy, { steps: 4 })
+      await p.mouse.up()
+      if (modifier) await p.keyboard.up(modifier)
+      await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())))
+    }
+    const previous = await run('d.idx')
+    const pose = () => run('transformSession.pose')
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1.1, a + ' vs ' + b)
+    await p.keyboard.press('Shift+t')
+    assert.equal(await run('transformSession.initial.w'), 100)
+    await dragHandle('se', 25, 20)
+    let state = await pose()
+    near(state.w, 125)
+    near(state.h, 100)
+    near(state.x - state.w / 2, 10)
+    near(state.y - state.h / 2, 10)
+    await dragHandle('e', 15, 0)
+    near((await pose()).w, 140)
+    near((await pose()).h, 100)
+    await dragHandle('rotate', 76, 76, 'Shift')
+    near(((await pose()).angle * 180) / Math.PI, 90)
+    const before = await pose()
+    await dragHandle('e', 0, 20)
+    const after = await pose()
+    near(after.w, before.w + 20)
+    near(after.y - after.w / 2, before.y - before.w / 2)
+    await click('Reset transform')
+    await dragHandle('e', -50, 50, 'Alt')
+    near(((await pose()).angle * 180) / Math.PI, 90)
+    await p.keyboard.press('Escape')
+    assert.equal(await run('d.idx'), previous)
+    assert.deepEqual(await pixel(), [54, 219, 180, 255])
+    await p.keyboard.press('Shift+t')
+    await dragHandle(null, 100, 0)
+    await p.keyboard.press('Enter')
+    assert.equal(await run('d.idx'), previous + 1)
+    assert.deepEqual(await pixel(), [255, 255, 255, 255])
+    assert.deepEqual(
+      await run('[...ctx(screenCanvas).getImageData(150,50,1,1).data]'),
+      [54, 219, 180, 255],
+    )
+    await click('Undo')
     // Exercise copy without changing the user's system clipboard.
     await run(`Object.defineProperty(navigator,'clipboard',{value:{
       write:async ([item])=>{window.copied=await item.getType('image/png')}
@@ -192,7 +265,7 @@ const { chromium } = require('playwright-core'),
       await draw(5, 5, 55, 65)
     }
     await run('command("Deselect")')
-    for (let name of await run('[...effects,...adjustments,"Transform"]')) {
+    for (let name of await run('[...effects,...adjustments]')) {
       await run('command(' + JSON.stringify(name) + ')')
       if (await p.locator('dialog').isVisible()) await submit()
       await p.waitForTimeout(35)
